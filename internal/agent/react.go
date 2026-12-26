@@ -2,7 +2,6 @@ package agent
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"log"
@@ -62,7 +61,7 @@ func (a *ReActAgent) Run(ctx context.Context, query string) (*Response, error) {
 // RunWithHistory processes a query with conversation history.
 func (a *ReActAgent) RunWithHistory(ctx context.Context, history []Message, query string) (*Response, error) {
 	// Build initial messages
-	messages := a.buildMessages(history, query)
+	messages := a.toLLMMessages(a.buildMessages(history, query))
 
 	// Build tool definitions
 	toolDefs := a.buildToolDefinitions()
@@ -78,7 +77,7 @@ func (a *ReActAgent) RunWithHistory(ctx context.Context, history []Message, quer
 
 		// Call LLM with tools
 		resp, err := a.llm.ChatWithTools(ctx, &llm.ChatWithToolsRequest{
-			Messages: a.toLLMMessages(messages),
+			Messages: messages,
 			Tools:    toolDefs,
 		})
 		if err != nil {
@@ -92,7 +91,13 @@ func (a *ReActAgent) RunWithHistory(ctx context.Context, history []Message, quer
 
 		// Check if we have tool calls
 		if resp.HasToolCalls() {
-			// Process each tool call
+			// Keep all calls from this turn on one assistant message.
+			messages = append(messages, llm.Message{
+				Role:      llm.RoleAssistant,
+				Content:   resp.Content,
+				ToolCalls: resp.ToolCalls,
+			})
+
 			for _, toolCall := range resp.ToolCalls {
 				// Record action step
 				actionStep := Step{
@@ -124,16 +129,10 @@ func (a *ReActAgent) RunWithHistory(ctx context.Context, history []Message, quer
 					log.Printf("[ReAct] Observation: %s", result)
 				}
 
-				// Add assistant message with tool call
-				messages = append(messages, Message{
-					Role:    "assistant",
-					Content: formatToolCallMessage(toolCall),
-				})
-
-				// Add tool result message
-				messages = append(messages, Message{
-					Role:    "tool",
-					Content: result,
+				messages = append(messages, llm.Message{
+					Role:       llm.RoleTool,
+					ToolCallID: toolCall.ID,
+					Content:    result,
 				})
 			}
 		} else {
@@ -224,16 +223,4 @@ func (a *ReActAgent) executeTool(ctx context.Context, toolCall llm.ToolCall) (st
 	}
 
 	return result.String(), nil
-}
-
-// formatToolCallMessage formats a tool call for the message history.
-func formatToolCallMessage(toolCall llm.ToolCall) string {
-	data, _ := json.Marshal(map[string]any{
-		"tool_call": map[string]any{
-			"id":        toolCall.ID,
-			"name":      toolCall.Name,
-			"arguments": toolCall.Arguments,
-		},
-	})
-	return string(data)
 }
