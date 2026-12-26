@@ -163,8 +163,19 @@ func convertMessages(msgs []Message) []openai.ChatCompletionMessage {
 	result := make([]openai.ChatCompletionMessage, len(msgs))
 	for i, msg := range msgs {
 		result[i] = openai.ChatCompletionMessage{
-			Role:    string(msg.Role),
-			Content: msg.Content,
+			Role:       string(msg.Role),
+			Content:    msg.Content,
+			ToolCallID: msg.ToolCallID,
+		}
+		for _, call := range msg.ToolCalls {
+			result[i].ToolCalls = append(result[i].ToolCalls, openai.ToolCall{
+				ID:   call.ID,
+				Type: openai.ToolTypeFunction,
+				Function: openai.FunctionCall{
+					Name:      call.Name,
+					Arguments: call.Arguments,
+				},
+			})
 		}
 	}
 	return result
